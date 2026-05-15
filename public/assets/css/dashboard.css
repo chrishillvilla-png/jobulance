@@ -1,0 +1,1557 @@
+<?php
+define('APP_SECURE', true);
+
+require_once __DIR__ . '/../app/includes/auth.php';
+
+requireLogin();
+
+$user = currentUser();
+
+if (!$user) {
+    logoutUser();
+    redirect('login.php');
+}
+
+$pdo = getJobulanceDB();
+
+$pageTitle = 'Dashboard';
+$extraCss = ['assets/css/dashboard.css'];
+
+$isPro = userHasActivePro($user);
+$proStatus = proExpiryStatus($user);
+$onlineCount = getBoostedOnlineUsersCount();
+
+$partnershipActivated = ((int)($user['partnership_activated'] ?? 0) === 1);
+
+$partnerStatus = trim((string)($user['partner_status'] ?? 'not_partner'));
+
+$partnershipActivated = (
+    $partnerStatus === 'active' ||
+    (int)($user['partnership_activated'] ?? 0) === 1
+);
+
+if ($partnershipActivated) {
+    $partnerCtaText = 'Share Partnership Tools';
+    $partnerCtaLink = publicUrl('materials.php');
+    $partnerCtaClass = 'active';
+} elseif ($isPro) {
+    $partnerCtaText = 'Activate Partnership';
+    $partnerCtaLink = publicUrl('partners.php#activate-partnership');
+    $partnerCtaClass = 'activate';
+} else {
+    $partnerCtaText = 'Become a Partner';
+    $partnerCtaLink = publicUrl('partners.php');
+    $partnerCtaClass = 'join';
+}
+
+$bonusStatus = $_GET['bonus'] ?? '';
+$upgradeStatus = $_GET['upgrade'] ?? '';
+
+$partnershipCurrency = strtoupper(trim((string)($user['partnership_balance_currency'] ?? '')));
+if ($partnershipCurrency === '') {
+    $partnershipCurrency = strtoupper(trim((string)($user['payout_currency'] ?? DEFAULT_CURRENCY)));
+}
+if ($partnershipCurrency === '') {
+    $partnershipCurrency = DEFAULT_CURRENCY;
+}
+
+$offerCurrency = strtoupper(trim((string)($user['offer_balance_currency'] ?? '')));
+if ($offerCurrency === '') {
+    $offerCurrency = DEFAULT_CURRENCY;
+}
+
+$cvProfile = null;
+
+try {
+    $cvStmt = $pdo->prepare("
+        SELECT phone, whatsapp, profile_photo, professional_title, is_public
+        FROM cv_profiles
+        WHERE user_id = ?
+        LIMIT 1
+    ");
+    $cvStmt->execute([(int)$user['id']]);
+    $cvProfile = $cvStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+} catch (Throwable $e) {
+    error_log('Dashboard CV profile completion check error: ' . $e->getMessage());
+}
+
+$profileSteps = [];
+
+$profileSteps[] = [
+    'label' => 'Country selected',
+    'done' => trim((string)($user['country'] ?? '')) !== '' && strtolower(trim((string)($user['country'] ?? ''))) !== 'other',
+    'url' => publicUrl('complete-profile.php'),
+    'action' => 'Select country'
+];
+
+$profileSteps[] = [
+    'label' => 'Phone or WhatsApp added',
+    'done' => trim((string)($user['phone'] ?? '')) !== '' ||
+              trim((string)($user['whatsapp'] ?? '')) !== '' ||
+              trim((string)($cvProfile['phone'] ?? '')) !== '' ||
+              trim((string)($cvProfile['whatsapp'] ?? '')) !== '',
+    'url' => publicUrl('cv-builder.php'),
+    'action' => 'Add contact'
+];
+
+$profileSteps[] = [
+    'label' => 'CV/profile photo added',
+    'done' => trim((string)($user['profile_photo'] ?? '')) !== '' ||
+              trim((string)($cvProfile['profile_photo'] ?? '')) !== '',
+    'url' => publicUrl('cv-builder.php'),
+    'action' => 'Add photo'
+];
+
+$profileSteps[] = [
+    'label' => 'Professional profile started',
+    'done' => trim((string)($cvProfile['professional_title'] ?? '')) !== '',
+    'url' => publicUrl('cv-builder.php'),
+    'action' => 'Build CV'
+];
+
+$profileSteps[] = [
+    'label' => 'Payout currency ready',
+    'done' => $partnershipCurrency !== '' && $offerCurrency !== '',
+    'url' => publicUrl('withdraw.php'),
+    'action' => 'Check payout'
+];
+
+$profileSteps[] = [
+    'label' => 'Pro access',
+    'done' => $isPro,
+    'url' => publicUrl('pay.php'),
+    'action' => 'Upgrade'
+];
+
+$completedProfileSteps = 0;
+
+foreach ($profileSteps as $step) {
+    if (!empty($step['done'])) {
+        $completedProfileSteps++;
+    }
+}
+
+$totalProfileSteps = count($profileSteps);
+$profileCompletionPercent = $totalProfileSteps > 0
+    ? (int)round(($completedProfileSteps / $totalProfileSteps) * 100)
+    : 0;
+
+$nextProfileStep = null;
+
+foreach ($profileSteps as $step) {
+    if (empty($step['done'])) {
+        $nextProfileStep = $step;
+        break;
+    }
+}
+
+$savedCountStmt = $pdo->prepare("
+    SELECT COUNT(*)
+    FROM saved_jobs
+    WHERE user_id = ?
+");
+$savedCountStmt->execute([(int)$user['id']]);
+$savedJobsCount = (int)$savedCountStmt->fetchColumn();
+
+$appliedCountStmt = $pdo->prepare("
+    SELECT COUNT(*)
+    FROM applied_jobs
+    WHERE user_id = ?
+");
+$appliedCountStmt->execute([(int)$user['id']]);
+$appliedJobsCount = (int)$appliedCountStmt->fetchColumn();
+
+$totalJobsStmt = $pdo->query("
+    SELECT COUNT(*)
+    FROM jobs
+    WHERE is_active = 1
+    AND (expires_at IS NULL OR expires_at > NOW())
+");
+$totalJobsCount = (int)$totalJobsStmt->fetchColumn();
+
+$latestJobsStmt = $pdo->query("
+    SELECT id, title, company, category, country_group, salary, created_at
+    FROM jobs
+    WHERE is_active = 1
+    AND (expires_at IS NULL OR expires_at > NOW())
+    ORDER BY created_at DESC
+    LIMIT 4
+");
+$latestJobs = $latestJobsStmt->fetchAll();
+
+$mixedOpportunities = [];
+
+$mixedOpportunities[] = [
+    'type' => 'Survey Rewards',
+    'class' => 'survey',
+    'badge' => '✨ Beginner Friendly',
+    'title' => 'Survey rewards',
+    'description' => 'Explore available survey opportunities and earn from simple online participation.',
+    'meta' => 'Surveys • Extra rewards',
+    'reward' => 'Survey rewards',
+    'url' => publicUrl('surveys.php'),
+    'cta' => 'Open Surveys'
+];
+
+$mixedOpportunities[] = [
+    'type' => 'CPA Offer',
+    'class' => 'cpa',
+    'badge' => '🌍 Remote Friendly',
+    'title' => 'CPA offers and guides',
+    'description' => 'Discover action-based offers, simple tasks, and guides that help you earn online.',
+    'meta' => 'Offers • Tutorials',
+    'reward' => 'Offer rewards',
+    'url' => publicUrl('cpa.php'),
+    'cta' => 'Open CPA'
+];
+
+foreach ($latestJobs as $job) {
+    $mixedOpportunities[] = [
+        'type' => 'Remote Job',
+        'class' => 'job',
+        'badge' => '🟢 Fresh Opportunity',
+        'title' => $job['title'] ?? 'Remote job opportunity',
+        'description' => ($job['company'] ?? 'Company') . ' is looking for remote-ready talent.',
+        'meta' => ($job['category'] ?? 'Remote') . ' • ' . ($job['country_group'] ?? 'Global'),
+        'reward' => $job['salary'] ?: 'Salary not stated',
+        'url' => publicUrl('job-details.php?id=' . (int)$job['id']),
+        'cta' => 'View Job'
+    ];
+}
+
+$mixedOpportunities = array_slice($mixedOpportunities, 0, 8);
+
+if (!function_exists('dashboardShortName')) {
+    function dashboardShortName($name): string
+    {
+        $name = trim((string)$name);
+
+        if ($name === '') {
+            return 'Jobulance Partner';
+        }
+
+        $parts = preg_split('/\s+/', $name);
+        $first = ucfirst(strtolower($parts[0] ?? 'Partner'));
+        $secondInitial = '';
+
+        if (!empty($parts[1])) {
+            $secondInitial = ' ' . strtoupper(substr($parts[1], 0, 1)) . '.';
+        }
+
+        return $first . $secondInitial;
+    }
+}
+
+if (!function_exists('dashboardProExpiryLabel')) {
+    function dashboardProExpiryLabel(array $proStatus): string
+    {
+        if (!empty($proStatus['expires_at'])) {
+            return date('M j, Y', strtotime($proStatus['expires_at']));
+        }
+
+        return 'Not active';
+    }
+}
+
+if (!function_exists('dashboardProPlanHint')) {
+    function dashboardProPlanHint(array $proStatus): string
+    {
+        if (empty($proStatus['is_active'])) {
+            return 'Free access';
+        }
+
+        $daysLeft = $proStatus['days_left'] ?? null;
+
+        if ($daysLeft === null) {
+            return 'Pro access active';
+        }
+
+        $daysLeft = (int)$daysLeft;
+
+        if ($daysLeft >= 300) {
+            return 'Yearly-style access';
+        }
+
+        if ($daysLeft >= 60) {
+            return 'Quarterly-style access';
+        }
+
+        return 'Monthly-style access';
+    }
+}
+
+$communityHighlights = [];
+
+try {
+    $topPartnersStmt = $pdo->query("
+        SELECT full_name, partnership_balance, partnership_balance_currency, payout_currency
+        FROM users
+        WHERE partnership_balance > 0
+        ORDER BY partnership_balance DESC
+        LIMIT 5
+    ");
+
+    $communityHighlights = $topPartnersStmt->fetchAll();
+} catch (Throwable $e) {
+    error_log('Dashboard community highlights error: ' . $e->getMessage());
+}
+
+$highlightLabels = [
+    'Growing Partner',
+    'Active Earner',
+    'Community Builder',
+    'Opportunity Sharer',
+    'Rising Partner'
+];
+
+$activities = getLatestActivities(8);
+
+$popupActivities = array_map(function ($activity) {
+    $secondsAgo = rand(0, 45);
+
+    if ($secondsAgo <= 3) {
+        $freshTime = 'Just now';
+    } else {
+        $freshTime = $secondsAgo . ' secs ago';
+    }
+
+    return [
+        'icon' => $activity['icon'] ?? '🌍',
+        'message' => $activity['message'] ?? 'Someone explored opportunities',
+        'time' => $freshTime,
+    ];
+}, $activities ?? []);
+?>
+
+<?php require_once __DIR__ . '/../app/includes/header.php'; ?>
+
+<style>
+
+    /* Account Summary compact alignment fix */
+    .summary-list{
+        display:grid;
+        gap:12px;
+    }
+
+    .summary-list > div:not(.pro-access-box),
+    .summary-action-btn{
+        min-width:0;
+    }
+
+    .pro-access-box{
+        margin-top:0;
+        padding:14px;
+        border-radius:18px;
+        background:linear-gradient(135deg,rgba(30,102,245,.07),rgba(231,76,60,.04));
+        border:1px solid rgba(30,102,245,.14);
+        width:100%;
+        max-width:100%;
+        box-sizing:border-box;
+        overflow:hidden;
+    }
+
+    .pro-access-inner{
+        display:grid;
+        grid-template-columns:1fr;
+        gap:12px;
+        align-items:start;
+        width:100%;
+        min-width:0;
+    }
+
+    .pro-access-copy{
+        min-width:0;
+        width:100%;
+    }
+
+    .pro-access-copy strong{
+        display:block;
+        color:#0f172a;
+        font-size:1rem;
+        margin:0 0 10px;
+        line-height:1.25;
+    }
+
+    .pro-access-meta{
+        display:grid;
+        grid-template-columns:repeat(3,minmax(0,1fr));
+        gap:8px;
+        width:100%;
+        min-width:0;
+    }
+
+    .pro-access-meta-line{
+        min-width:0;
+        padding:10px;
+        border-radius:14px;
+        background:#ffffff;
+        border:1px solid rgba(30,102,245,.12);
+        color:#64748b;
+        font-weight:850;
+        line-height:1.35;
+        font-size:.82rem;
+        text-align:center;
+        overflow-wrap:anywhere;
+    }
+
+    .pro-access-actions{
+        display:block;
+        width:100%;
+        min-width:0;
+    }
+
+    .pro-mini-btn{
+        display:flex;
+        align-items:center;
+        justify-content:center;
+        width:100%;
+        min-width:0;
+        max-width:100%;
+        padding:12px 14px;
+        border-radius:16px;
+        background:#1E66F5;
+        color:#fff;
+        text-decoration:none;
+        font-weight:950;
+        font-size:.9rem;
+        text-align:center;
+        box-shadow:0 12px 24px rgba(30,102,245,.16);
+        box-sizing:border-box;
+        white-space:normal;
+    }
+
+    @media(max-width:1180px){
+        .pro-access-meta{
+            grid-template-columns:1fr;
+        }
+
+        .pro-access-meta-line{
+            text-align:left;
+        }
+    }
+
+
+    /* Dashboard layout balance fix */
+    .dashboard-grid-main{
+        display:grid;
+        grid-template-columns:minmax(0, 2fr) minmax(300px, 360px);
+        gap:24px;
+        align-items:start;
+    }
+
+    .dashboard-grid-main > section,
+    .dashboard-grid-main > aside{
+        min-width:0;
+    }
+
+    .dashboard-grid-main > aside{
+        width:100%;
+    }
+
+    .mixed-opportunity-grid{
+        grid-template-columns:repeat(2,minmax(240px,1fr));
+    }
+
+    .opportunity-card{
+        min-width:0;
+    }
+
+    .opportunity-card-top{
+        min-width:0;
+    }
+
+    .opportunity-soft-badge,
+    .opportunity-type{
+        white-space:normal;
+        text-align:center;
+    }
+
+    @media(max-width:1100px){
+        .dashboard-grid-main{
+            grid-template-columns:1fr;
+        }
+
+        .mixed-opportunity-grid{
+            grid-template-columns:repeat(2,minmax(0,1fr));
+        }
+    }
+
+    @media(max-width:680px){
+        .mixed-opportunity-grid{
+            grid-template-columns:1fr;
+        }
+    }
+
+    .mixed-opportunity-grid{
+        display:grid;
+        grid-template-columns:repeat(2,minmax(0,1fr));
+        gap:16px;
+        margin-top:18px;
+    }
+
+    .opportunity-card{
+        position:relative;
+        display:flex;
+        flex-direction:column;
+        gap:12px;
+        min-height:230px;
+        padding:22px;
+        border-radius:26px;
+        text-decoration:none;
+        color:#0f172a;
+        background:#ffffff;
+        border:1px solid rgba(219,234,254,.95);
+        box-shadow:0 16px 40px rgba(15,23,42,.07);
+        overflow:hidden;
+        transition:.25s ease;
+    }
+
+    .opportunity-card::before{
+        content:"";
+        position:absolute;
+        inset:0 0 auto;
+        height:5px;
+        background:linear-gradient(90deg,#1E66F5,#E74C3C);
+        opacity:.9;
+    }
+
+    .opportunity-card:hover{
+        transform:translateY(-4px);
+        box-shadow:0 24px 55px rgba(15,23,42,.12);
+    }
+
+    .opportunity-card.survey::before{
+        background:linear-gradient(90deg,#f59e0b,#f97316);
+    }
+
+    .opportunity-card.cpa::before{
+        background:linear-gradient(90deg,#E74C3C,#fb7185);
+    }
+
+    .opportunity-card.job::before{
+        background:linear-gradient(90deg,#1E66F5,#06b6d4);
+    }
+
+    .opportunity-card-top{
+        display:flex;
+        align-items:center;
+        justify-content:space-between;
+        gap:10px;
+    }
+
+    .opportunity-type{
+        width:fit-content;
+        display:inline-flex;
+        align-items:center;
+        padding:7px 12px;
+        border-radius:999px;
+        font-size:.75rem;
+        font-weight:950;
+        text-transform:uppercase;
+        letter-spacing:.02em;
+    }
+
+    .opportunity-card.survey .opportunity-type{
+        background:rgba(245,158,11,.13);
+        color:#92400e;
+    }
+
+    .opportunity-card.cpa .opportunity-type{
+        background:rgba(231,76,60,.10);
+        color:#E74C3C;
+    }
+
+    .opportunity-card.job .opportunity-type{
+        background:rgba(30,102,245,.10);
+        color:#1E66F5;
+    }
+
+    .opportunity-soft-badge{
+        display:inline-flex;
+        align-items:center;
+        justify-content:center;
+        padding:7px 11px;
+        border-radius:999px;
+        background:rgba(30,102,245,.08);
+        color:#1E66F5;
+        font-size:.75rem;
+        font-weight:900;
+        white-space:nowrap;
+    }
+
+    .opportunity-card h3{
+        margin:0;
+        font-size:1.28rem;
+        line-height:1.25;
+        letter-spacing:-.03em;
+    }
+
+    .opportunity-desc{
+        margin:0;
+        color:#64748b;
+        line-height:1.65;
+    }
+
+    .opportunity-meta{
+        color:#64748b;
+        font-weight:750;
+        margin-top:auto;
+    }
+
+    .opportunity-bottom{
+        display:flex;
+        align-items:center;
+        justify-content:space-between;
+        gap:12px;
+        padding-top:8px;
+    }
+
+    .opportunity-reward{
+        color:#0f172a;
+        font-weight:950;
+    }
+
+    .opportunity-cta{
+        color:#1E66F5;
+        font-weight:950;
+        white-space:nowrap;
+    }
+
+    .community-list{
+        display:grid;
+        gap:12px;
+        margin-top:16px;
+    }
+
+    .community-item{
+        display:flex;
+        align-items:center;
+        gap:12px;
+        padding:14px;
+        border-radius:18px;
+        background:#f8fbff;
+        border:1px solid #dbeafe;
+    }
+
+    .community-rank{
+        width:42px;
+        height:42px;
+        border-radius:16px;
+        display:grid;
+        place-items:center;
+        background:rgba(30,102,245,.10);
+        color:#1E66F5;
+        font-weight:950;
+        flex:0 0 auto;
+    }
+
+    .community-item strong{
+        display:block;
+        color:#0f172a;
+        margin-bottom:3px;
+    }
+
+    .community-item span{
+        color:#64748b;
+        font-weight:800;
+        font-size:.88rem;
+    }
+
+    .community-empty{
+        background:#f8fbff;
+        border:1px dashed #dbeafe;
+        color:#64748b;
+        border-radius:18px;
+        padding:16px;
+        line-height:1.6;
+        font-weight:750;
+    }
+
+
+.pro-access-box{
+    margin-top:14px;
+    padding:18px;
+    border-radius:20px;
+    background:linear-gradient(135deg,rgba(30,102,245,.08),rgba(231,76,60,.05));
+    border:1px solid rgba(30,102,245,.14);
+}
+
+.pro-access-inner{
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    gap:16px;
+    align-items:center;
+}
+
+.pro-access-copy{
+    min-width:0;
+}
+
+.pro-access-copy strong{
+    display:block;
+    color:#0f172a;
+    font-size:1.08rem;
+    margin-bottom:10px;
+    line-height:1.25;
+}
+
+.pro-access-meta{
+    display:grid;
+    gap:6px;
+}
+
+.pro-access-meta-line{
+    color:#64748b;
+    font-weight:800;
+    line-height:1.5;
+    font-size:.95rem;
+}
+
+.pro-access-actions{
+    display:flex;
+    align-items:center;
+    justify-content:flex-end;
+}
+
+.pro-mini-btn{
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    min-width:140px;
+    padding:12px 16px;
+    border-radius:16px;
+    background:#1E66F5;
+    color:#fff;
+    text-decoration:none;
+    font-weight:950;
+    font-size:.92rem;
+    text-align:center;
+    box-shadow:0 12px 24px rgba(30,102,245,.18);
+}
+
+.pro-mini-btn.light{
+    background:#fff;
+    color:#1E66F5;
+    border:1px solid rgba(30,102,245,.20);
+    box-shadow:none;
+}
+
+@media (max-width: 640px){
+    .pro-access-inner{
+        grid-template-columns:1fr;
+    }
+
+    .pro-access-actions{
+        justify-content:flex-start;
+    }
+
+    .pro-mini-btn{
+        width:100%;
+    }
+}
+
+
+    /* Account Summary vertical stack fix */
+    .pro-access-inner{
+        grid-template-columns:1fr !important;
+        align-items:start !important;
+    }
+
+    .pro-access-meta{
+        grid-template-columns:1fr !important;
+        gap:10px !important;
+    }
+
+    .pro-access-meta-line{
+        display:block;
+        width:100%;
+        text-align:left !important;
+        white-space:normal;
+        overflow-wrap:anywhere;
+    }
+
+    .pro-access-actions{
+        display:block !important;
+        width:100% !important;
+    }
+
+    .pro-mini-btn{
+        display:flex !important;
+        width:100% !important;
+        max-width:100% !important;
+        min-width:0 !important;
+        white-space:normal !important;
+    }
+
+
+
+    .profile-completion-card{
+        position:relative;
+        overflow:hidden;
+        border:1px solid rgba(30,102,245,.14);
+        background:linear-gradient(135deg,#ffffff 0%,#f8fbff 100%);
+    }
+
+    .profile-completion-head{
+        display:flex;
+        align-items:flex-start;
+        justify-content:space-between;
+        gap:16px;
+        margin-bottom:14px;
+    }
+
+    .profile-completion-head h2{
+        margin:0 0 6px;
+    }
+
+    .profile-completion-score{
+        min-width:78px;
+        height:78px;
+        border-radius:26px;
+        display:grid;
+        place-items:center;
+        background:rgba(30,102,245,.10);
+        color:#1E66F5;
+        font-size:1.3rem;
+        font-weight:1000;
+        border:1px solid rgba(30,102,245,.14);
+    }
+
+    .profile-progress-track{
+        height:12px;
+        border-radius:999px;
+        background:#eaf1ff;
+        overflow:hidden;
+        margin:14px 0 16px;
+    }
+
+    .profile-progress-fill{
+        height:100%;
+        border-radius:999px;
+        background:linear-gradient(90deg,#1E66F5,#E74C3C);
+    }
+
+    .profile-check-grid{
+        display:grid;
+        grid-template-columns:repeat(2,minmax(0,1fr));
+        gap:10px;
+        margin-top:14px;
+    }
+
+    .profile-check-item{
+        display:flex;
+        align-items:center;
+        gap:10px;
+        padding:11px 12px;
+        border-radius:16px;
+        background:#fff;
+        border:1px solid #e5eefc;
+        color:#64748b;
+        font-weight:850;
+        font-size:.9rem;
+    }
+
+    .profile-check-item .check-dot{
+        width:24px;
+        height:24px;
+        border-radius:999px;
+        display:grid;
+        place-items:center;
+        flex:0 0 auto;
+        background:#f1f5f9;
+        color:#94a3b8;
+        font-size:.8rem;
+        font-weight:1000;
+    }
+
+    .profile-check-item.done{
+        color:#166534;
+        border-color:rgba(34,197,94,.18);
+        background:rgba(34,197,94,.06);
+    }
+
+    .profile-check-item.done .check-dot{
+        background:#22c55e;
+        color:#fff;
+    }
+
+    .profile-next-action{
+        display:flex;
+        align-items:center;
+        justify-content:space-between;
+        gap:12px;
+        flex-wrap:wrap;
+        margin-top:16px;
+        padding:14px;
+        border-radius:18px;
+        background:rgba(30,102,245,.07);
+        border:1px solid rgba(30,102,245,.12);
+    }
+
+    .profile-next-action strong{
+        display:block;
+        color:#0f172a;
+        margin-bottom:3px;
+    }
+
+    .profile-next-action span{
+        color:#64748b;
+        font-weight:750;
+        font-size:.9rem;
+    }
+
+    .profile-next-btn{
+        display:inline-flex;
+        align-items:center;
+        justify-content:center;
+        padding:10px 14px;
+        border-radius:999px;
+        background:#1E66F5;
+        color:#fff;
+        text-decoration:none;
+        font-weight:950;
+        white-space:nowrap;
+    }
+
+
+    @media(max-width:760px){
+        .mixed-opportunity-grid{
+            grid-template-columns:1fr;
+        }
+
+        .opportunity-card{
+            min-height:auto;
+            padding:20px;
+        }
+
+        .opportunity-card-top,
+        .opportunity-bottom{
+            align-items:flex-start;
+            flex-direction:column;
+        }
+
+        .profile-completion-head{
+            flex-direction:column;
+        }
+
+        .profile-completion-score{
+            width:100%;
+            min-width:0;
+            height:58px;
+            border-radius:18px;
+        }
+
+        .profile-check-grid{
+            grid-template-columns:1fr;
+        }
+
+        .profile-next-action{
+            align-items:flex-start;
+            flex-direction:column;
+        }
+
+        .profile-next-btn{
+            width:100%;
+        }
+    }
+
+    /* Final clean Account Summary Pro box - isolated from old pro-access CSS */
+    .account-pro-clean{
+        width:100%;
+        max-width:100%;
+        box-sizing:border-box;
+        padding:16px;
+        border-radius:20px;
+        background:linear-gradient(135deg,rgba(30,102,245,.08),rgba(231,76,60,.04));
+        border:1px solid rgba(30,102,245,.14);
+        overflow:hidden;
+    }
+
+    .account-pro-clean-title{
+        display:block;
+        margin:0 0 12px;
+        color:#0f172a;
+        font-size:1rem;
+        font-weight:950;
+        line-height:1.3;
+    }
+
+    .account-pro-clean-list{
+        display:grid;
+        grid-template-columns:1fr;
+        gap:10px;
+        width:100%;
+        margin:0 0 12px;
+        padding:0;
+    }
+
+    .account-pro-clean-item{
+        display:block;
+        width:100%;
+        box-sizing:border-box;
+        padding:11px 12px;
+        border-radius:15px;
+        background:#ffffff;
+        border:1px solid rgba(30,102,245,.13);
+        color:#64748b;
+        font-size:.9rem;
+        font-weight:850;
+        line-height:1.45;
+        text-align:left;
+        white-space:normal;
+        word-break:normal;
+        overflow-wrap:break-word;
+    }
+
+    .account-pro-clean-btn{
+        display:flex;
+        align-items:center;
+        justify-content:center;
+        width:100%;
+        box-sizing:border-box;
+        padding:13px 16px;
+        border-radius:16px;
+        background:#1E66F5;
+        color:#ffffff;
+        text-decoration:none;
+        font-weight:950;
+        font-size:.92rem;
+        text-align:center;
+        line-height:1.25;
+        box-shadow:0 12px 24px rgba(30,102,245,.16);
+    }
+
+</style>
+
+<main class="dashboard-page">
+    <div class="container">
+
+        <?php if ($bonusStatus === 'claimed'): ?>
+            <div class="alert success">
+                Welcome bonus claimed successfully. Your partnership balance has been updated.
+            </div>
+        <?php elseif ($bonusStatus === 'already'): ?>
+            <div class="alert info">
+                Your welcome bonus has already been claimed.
+            </div>
+        <?php endif; ?>
+
+        <?php if ($upgradeStatus === 'success'): ?>
+            <div class="alert success">
+                Pro access activated successfully. Your selected plan has been added to your Pro expiry date.
+            </div>
+        <?php endif; ?>
+
+        <?php if (!empty($proStatus['is_active']) && $proStatus['days_left'] !== null && $proStatus['days_left'] <= 7): ?>
+            <div class="alert info">
+                Your Pro access expires in <?= (int)$proStatus['days_left'] ?> day(s). Renew early to keep applying to Pro opportunities.
+            </div>
+        <?php elseif (!empty($proStatus['is_expired'])): ?>
+            <div class="alert error">
+                Your Pro access has expired. You can still browse opportunities and withdraw eligible earnings, but Pro applications require renewal.
+            </div>
+        <?php endif; ?>
+
+        <section class="dashboard-hero">
+
+            <div class="dashboard-hero-top">
+                <div>
+                    <h1>Welcome, <?= safe($user['full_name']) ?> 👋</h1>
+                    <p>
+                        Track your jobs, saved opportunities, applications, partnership balance, and online opportunity journey from one clean dashboard.
+                    </p>
+                </div>
+
+                <div class="hero-status-actions">
+
+                    <div class="status-pill">
+                        <?php if ($isPro): ?>
+                            Pro Member • <?= (int)($proStatus['days_left'] ?? 0) ?> day(s) left
+                        <?php else: ?>
+                            Free Member
+                        <?php endif; ?>
+                    </div>
+
+                    <a
+                        href="<?= safe($partnerCtaLink) ?>"
+                        class="partner-hero-btn <?= safe($partnerCtaClass) ?>"
+                    >
+                        <?= safe($partnerCtaText) ?>
+                    </a>
+
+                </div>
+            </div>
+
+            <div class="dashboard-stats">
+
+                <div class="stat-card">
+                    <span>Available Jobs</span>
+                    <strong><?= number_format($totalJobsCount) ?></strong>
+                </div>
+
+                <div class="stat-card">
+                    <span>Saved Jobs</span>
+                    <strong><?= number_format($savedJobsCount) ?></strong>
+                </div>
+
+                <div class="stat-card">
+                    <span>Applied Jobs</span>
+                    <strong><?= number_format($appliedJobsCount) ?></strong>
+                </div>
+
+                <div class="stat-card">
+                    <span>Offer Balance</span>
+                    <strong><?= appMoney((float)($user['offer_balance'] ?? 0), $offerCurrency) ?></strong>
+                </div>
+
+            </div>
+
+        </section>
+
+        <div class="dashboard-grid-main">
+
+            <section>
+
+                <?php if ((int)$user['welcome_bonus_claimed'] === 0): ?>
+                    <div class="dash-card bonus-card">
+                        <h2>🎁 Claim your activation bonus</h2>
+                        <p>
+                            Activate your starter partnership reward and begin your referral earning journey.
+                        </p>
+
+                        <a href="<?= safe(publicUrl('claim-welcome-bonus.php')) ?>" class="bonus-btn">
+                            Claim $1 Bonus
+                        </a>
+                    </div>
+                <?php endif; ?>
+
+                <?php if ($profileCompletionPercent < 100): ?>
+                    <div class="dash-card profile-completion-card">
+                        <div class="profile-completion-head">
+                            <div>
+                                <h2>Complete your profile</h2>
+                                <p>
+                                    A complete profile helps Jobulance show the right prices, opportunities, payouts, and employer-ready CV details.
+                                </p>
+                            </div>
+
+                            <div class="profile-completion-score">
+                                <?= (int)$profileCompletionPercent ?>%
+                            </div>
+                        </div>
+
+                        <div class="profile-progress-track">
+                            <div class="profile-progress-fill" style="width:<?= (int)$profileCompletionPercent ?>%;"></div>
+                        </div>
+
+                        <div class="profile-check-grid">
+                            <?php foreach ($profileSteps as $step): ?>
+                                <a
+                                    href="<?= safe($step['url']) ?>"
+                                    class="profile-check-item <?= !empty($step['done']) ? 'done' : '' ?>"
+                                >
+                                    <span class="check-dot"><?= !empty($step['done']) ? '✓' : '!' ?></span>
+                                    <span><?= safe($step['label']) ?></span>
+                                </a>
+                            <?php endforeach; ?>
+                        </div>
+
+                        <?php if ($nextProfileStep): ?>
+                            <div class="profile-next-action">
+                                <div>
+                                    <strong>Next step: <?= safe($nextProfileStep['label']) ?></strong>
+                                    <span>Finish this to improve your account readiness.</span>
+                                </div>
+
+                                <a href="<?= safe($nextProfileStep['url']) ?>" class="profile-next-btn">
+                                    <?= safe($nextProfileStep['action']) ?>
+                                </a>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+                <?php endif; ?>
+
+                <div class="dash-card">
+                    <h2>Quick Actions</h2>
+                    <p>
+                        Jump into the most important parts of your Jobulance journey.
+                    </p>
+
+                    <div class="quick-grid">
+
+                        <a href="<?= safe(publicUrl('jobs.php')) ?>" class="quick-card">
+                            <strong>💼 Browse Jobs</strong>
+                            <span>Explore all available remote opportunities.</span>
+                        </a>
+
+                        <a href="<?= safe(publicUrl('saved-jobs.php')) ?>" class="quick-card">
+                            <strong>🔖 Saved Jobs</strong>
+                            <span>Review jobs you saved for later.</span>
+                        </a>
+
+                        <a href="<?= safe(publicUrl('applied-jobs.php')) ?>" class="quick-card">
+                            <strong>✅ Applied Jobs</strong>
+                            <span>Track roles you have marked as applied.</span>
+                        </a>
+
+                        <a
+                            href="<?= safe(publicUrl('pay.php')) ?>"
+                            class="quick-card js-pro-modal"
+                            data-pro-modal
+                        >
+                            <strong><?= $isPro ? '🚀 Renew Pro' : '🚀 Upgrade' ?></strong>
+                            <span><?= $isPro ? 'Extend your Pro access with monthly, quarterly, or yearly plans.' : 'Unlock Pro access with monthly, quarterly, or yearly plans.' ?></span>
+                        </a>
+
+                        <a href="<?= safe(publicUrl('cv-builder.php')) ?>" class="quick-card">
+                            <strong>📄 My CV</strong>
+                            <span>Create or update your basic Jobulance CV profile.</span>
+                        </a>
+
+                        <a href="<?= safe(publicUrl('my-offers.php')) ?>" class="quick-card">
+                            <strong>🎯 My Offers</strong>
+                            <span>Track CPA offers, submissions, approvals, and offer balance.</span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div class="dash-card">
+                    <div class="dash-card-head">
+                        <div>
+                            <h2>Latest Opportunities</h2>
+                            <p>
+                                Jobs, surveys, and CPA offers in one friendly opportunity feed.
+                            </p>
+                        </div>
+
+                        <a href="<?= safe(publicUrl('jobs.php')) ?>" class="small-link-btn">Explore More</a>
+                    </div>
+
+                    <div class="mixed-opportunity-grid">
+
+                        <?php foreach ($mixedOpportunities as $opportunity): ?>
+                            <a
+                                href="<?= safe($opportunity['url']) ?>"
+                                class="opportunity-card <?= safe($opportunity['class']) ?>"
+                            >
+                                <div class="opportunity-card-top">
+                                    <span class="opportunity-type">
+                                        <?= safe($opportunity['type']) ?>
+                                    </span>
+
+                                    <span class="opportunity-soft-badge">
+                                        <?= safe($opportunity['badge']) ?>
+                                    </span>
+                                </div>
+
+                                <h3><?= safe($opportunity['title']) ?></h3>
+
+                                <p class="opportunity-desc">
+                                    <?= safe($opportunity['description']) ?>
+                                </p>
+
+                                <div class="opportunity-meta">
+                                    <?= safe($opportunity['meta']) ?>
+                                </div>
+
+                                <div class="opportunity-bottom">
+                                    <span class="opportunity-reward">
+                                        <?= safe($opportunity['reward']) ?>
+                                    </span>
+
+                                    <span class="opportunity-cta">
+                                        <?= safe($opportunity['cta']) ?> →
+                                    </span>
+                                </div>
+                            </a>
+                        <?php endforeach; ?>
+
+                    </div>
+                </div>
+
+                <div class="dash-card">
+                    <div class="dash-card-head">
+                        <div>
+                            <h2>Latest Remote Jobs</h2>
+                            <p>
+                                Fresh opportunities recently added to Jobulance.
+                            </p>
+                        </div>
+
+                        <a href="<?= safe(publicUrl('jobs.php')) ?>" class="small-link-btn">View All</a>
+                    </div>
+
+                    <div class="mini-job-list">
+
+                        <?php if (!$latestJobs): ?>
+                            <div class="empty-mini">
+                                No jobs available yet.
+                            </div>
+                        <?php endif; ?>
+
+                        <?php foreach ($latestJobs as $job): ?>
+                            <a href="<?= safe(publicUrl('job-details.php?id=' . (int)$job['id'])) ?>" class="mini-job">
+                                <div>
+                                    <strong><?= safe($job['title']) ?></strong>
+                                    <span>
+                                        <?= safe($job['company']) ?> • <?= safe($job['country_group']) ?>
+                                    </span>
+                                </div>
+
+                                <small><?= safe($job['salary'] ?: 'Salary not stated') ?></small>
+                            </a>
+                        <?php endforeach; ?>
+
+                    </div>
+                </div>
+
+            </section>
+
+            <aside>
+
+                <div class="dash-card">
+                    <h2>Account Summary</h2>
+
+                    <div class="summary-list">
+                        <div>
+                            <span>Membership</span>
+                            <strong><?= $isPro ? 'Pro' : 'Free' ?></strong>
+                        </div>
+
+                        <div class="account-pro-clean">
+                            <?php if ($isPro): ?>
+                                <strong class="account-pro-clean-title">Pro Access Active</strong>
+
+                                <div class="account-pro-clean-list">
+                                    <div class="account-pro-clean-item">
+                                        <?= safe(dashboardProPlanHint($proStatus)) ?>
+                                    </div>
+
+                                    <div class="account-pro-clean-item">
+                                        Expires: <?= safe(dashboardProExpiryLabel($proStatus)) ?>
+                                    </div>
+
+                                    <div class="account-pro-clean-item">
+                                        <?= (int)($proStatus['days_left'] ?? 0) ?> day(s) left
+                                    </div>
+                                </div>
+
+                                <a href="<?= safe(publicUrl('pay.php')) ?>" class="account-pro-clean-btn">
+                                    Renew / Extend
+                                </a>
+                            <?php else: ?>
+                                <strong class="account-pro-clean-title">Free Access</strong>
+
+                                <div class="account-pro-clean-list">
+                                    <div class="account-pro-clean-item">
+                                        Browse and save jobs freely.
+                                    </div>
+
+                                    <div class="account-pro-clean-item">
+                                        Upgrade for higher-pay applications.
+                                    </div>
+
+                                    <div class="account-pro-clean-item">
+                                        Unlock partnership withdrawals.
+                                    </div>
+                                </div>
+
+                                <a href="<?= safe(publicUrl('pay.php')) ?>" class="account-pro-clean-btn">
+                                    Upgrade to Pro
+                                </a>
+                            <?php endif; ?>
+                        </div>
+
+                        <div>
+                            <span>Partnership Balance</span>
+                            <strong><?= appMoney((float)($user['partnership_balance'] ?? 0), $partnershipCurrency) ?></strong>
+                        </div>
+
+                        <div>
+                            <span>Offer Balance</span>
+                            <strong><?= appMoney((float)($user['offer_balance'] ?? 0), $offerCurrency) ?></strong>
+                        </div>
+
+                        <a href="<?= safe(publicUrl('withdraw.php')) ?>" class="summary-action-btn">
+                            Withdraw Earnings
+                        </a>
+
+                        <div>
+                            <span>Points</span>
+                            <strong><?= (int)$user['points'] ?>J</strong>
+                        </div>
+                    </div>
+                </div>
+                <?php /* Community Highlights hidden for now. Bring back later when platform activity is richer. */ ?>
+<div class="dash-card">
+                    <h2>Live Activity</h2>
+                    <p>
+                        Real activities appear first. When the platform is quiet, opportunity highlights keep the feed active.
+                    </p>
+
+                    <div class="activity-list">
+
+                        <?php if (!$activities): ?>
+
+                            <div class="activity-item">
+                                <div class="activity-icon">🌍</div>
+                                <div>
+                                    <strong>Jobulance activity will appear here</strong>
+                                    <span>As users join, save jobs, upgrade, and apply</span>
+                                </div>
+                            </div>
+
+                        <?php endif; ?>
+
+                        <?php foreach ($activities as $activity): ?>
+
+                            <div class="activity-item">
+                                <div class="activity-icon">
+                                    <?= safe($activity['icon'] ?: '🌍') ?>
+                                </div>
+
+                                <div>
+                                    <strong><?= safe($activity['message']) ?></strong>
+                                    <span><?= safe($activity['time_label'] ?? timeAgo($activity['created_at'] ?? null)) ?></span>
+                                </div>
+                            </div>
+
+                        <?php endforeach; ?>
+
+                    </div>
+                </div>
+
+            </aside>
+
+        </div>
+
+    </div>
+</main>
+
+<?php if (!empty($popupActivities)): ?>
+    <div class="activity-popup" id="activityPopup" aria-live="polite">
+        <div class="activity-popup-icon" id="activityPopupIcon">🌍</div>
+        <div class="activity-popup-text">
+            <strong id="activityPopupMessage">Exploring opportunities</strong>
+            <span id="activityPopupTime">Just now</span>
+        </div>
+    </div>
+
+    <style>
+        .activity-popup {
+            position: fixed;
+            left: 18px;
+            bottom: 22px;
+            z-index: 9999;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            width: min(330px, calc(100vw - 36px));
+            padding: 12px 14px;
+            border-radius: 18px;
+            background: rgba(255, 255, 255, 0.92);
+            border: 1px solid rgba(30, 102, 245, 0.14);
+            box-shadow: 0 18px 45px rgba(15, 23, 42, 0.14);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            opacity: 0;
+            transform: translateY(18px) scale(0.96);
+            pointer-events: none;
+            transition: opacity 0.35s ease, transform 0.35s ease;
+        }
+
+        .activity-popup.show {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+        }
+
+        .activity-popup-icon {
+            width: 38px;
+            height: 38px;
+            min-width: 38px;
+            border-radius: 50%;
+            display: grid;
+            place-items: center;
+            background: rgba(30, 102, 245, 0.09);
+            font-size: 20px;
+        }
+
+        .activity-popup-text {
+            min-width: 0;
+        }
+
+        .activity-popup-text strong {
+            display: block;
+            color: #0f172a;
+            font-size: 13.5px;
+            line-height: 1.25;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 240px;
+        }
+
+        .activity-popup-text span {
+            display: block;
+            margin-top: 2px;
+            color: #64748b;
+            font-size: 12px;
+        }
+
+        @media (max-width: 640px) {
+            .activity-popup {
+                left: 12px;
+                right: 12px;
+                bottom: 14px;
+                width: auto;
+            }
+
+            .activity-popup-text strong {
+                max-width: calc(100vw - 120px);
+            }
+        }
+    </style>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const activities = <?= json_encode($popupActivities, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
+
+            if (!activities || !activities.length) {
+                return;
+            }
+
+            const popup = document.getElementById('activityPopup');
+            const icon = document.getElementById('activityPopupIcon');
+            const message = document.getElementById('activityPopupMessage');
+            const time = document.getElementById('activityPopupTime');
+
+            if (!popup || !icon || !message || !time) {
+                return;
+            }
+
+            let index = 0;
+
+            function showActivity() {
+                const item = activities[index % activities.length];
+
+                icon.textContent = item.icon || '🌍';
+                message.textContent = item.message || 'Someone explored opportunities';
+                time.textContent = item.time || 'Just now';
+
+                popup.classList.add('show');
+
+                setTimeout(function () {
+                    popup.classList.remove('show');
+                }, 5200);
+
+                index++;
+            }
+
+            setTimeout(showActivity, 1200);
+            setInterval(showActivity, 9000);
+        });
+    </script>
+<?php endif; ?>
+
+<?php require_once __DIR__ . '/../app/includes/footer.php'; ?>

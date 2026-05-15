@@ -1,0 +1,292 @@
+.pay-page {
+    padding: 46px 0 30px;
+    background:
+        radial-gradient(circle at 12% 10%, rgba(30, 102, 245, 0.10), transparent 28%),
+        radial-gradient(circle at 88% 0%, rgba(231, 76, 60, 0.08), transparent 28%),
+        linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+}
+
+.pay-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 380px;
+    gap: 24px;
+    align-items: start;
+}
+
+.pay-main-card,
+.pay-side-card > div {
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid rgba(30, 102, 245, 0.13);
+    box-shadow: 0 28px 80px rgba(15, 23, 42, 0.08);
+}
+
+.pay-main-card {
+    border-radius: 34px;
+    padding: 36px;
+}
+
+.pay-kicker {
+    width: fit-content;
+    background: rgba(30, 102, 245, 0.10);
+    color: #1E66F5;
+    border: 1px solid rgba(30, 102, 245, 0.15);
+    padding: 8px 13px;
+    border-radius: 999px;
+    font-weight: 950;
+    font-size: 0.82rem;
+    margin-bottom: 16px;
+}
+
+.pay-main-card h1 {
+    margin: 0 0 12px;
+    font-size: clamp(2.15rem, 5vw, 3.65rem);
+    letter-spacing: -0.055em;
+    line-height: 1.04;
+    color: #0f172a;
+}
+
+.pay-intro {
+    color: #52647d;
+    line-height: 1.78;
+    max-width: 720px;
+    margin: 0 0 24px;
+}
+
+.price-box {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 18px;
+    background:
+        radial-gradient(circle at top right, rgba(255, 255, 255, 0.18), transparent 34%),
+        linear-gradient(135deg, #0f172a, #1E66F5);
+    color: #fff;
+    border-radius: 28px;
+    padding: 26px;
+    margin: 24px 0;
+    box-shadow: 0 24px 60px rgba(30, 102, 245, 0.20);
+}
+
+.price-box span {
+    display: block;
+    opacity: 0.86;
+    font-weight: 850;
+}
+
+.price-box strong {
+    display: block;
+    font-size: clamp(2.4rem, 5vw, 3.5rem);
+    font-weight: 950;
+    margin: 6px 0;
+    letter-spacing: -0.04em;
+}
+
+.price-box small {
+    opacity: 0.82;
+    font-weight: 800;
+}
+
+.price-badge {
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: #ffffff;
+    border-radius: 999px;
+    padding: 10px 13px;
+    font-weight: 950;
+    white-space: nowrap;
+}
+
+.pay-benefits-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin: 24px 0;
+}
+
+.pay-benefits-grid div {
+    background: #f8fbff;
+    border: 1px solid #dbeafe;
+    border-radius: 20px;
+    padding: 16px;
+}
+
+.pay-benefits-grid span {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 16px;
+    background: #ffffff;
+    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
+    margin-bottom: 12px;
+}
+
+.pay-benefits-grid strong {
+    display: block;
+    color: #0f172a;
+    font-weight: 950;
+    margin-bottom: 6px;
+}
+
+.pay-benefits-grid small {
+    color: #64748b;
+    line-height: 1.55;
+    display: block;
+}
+
+.payment-form {
+    margin-top: 20px;
+}
+
+.pay-btn,
+.pay-link {
+    width: 100%;
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    border: 0;
+    text-decoration: none;
+    background: linear-gradient(135deg, #1E66F5, #174fd0);
+    color: #fff;
+    border-radius: 999px;
+    padding: 16px 20px;
+    font-size: 1rem;
+    font-weight: 950;
+    cursor: pointer;
+    box-shadow: 0 18px 38px rgba(30, 102, 245, 0.24);
+    transition: 0.22s ease;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.pay-btn:hover,
+.pay-link:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 22px 44px rgba(30, 102, 245, 0.28);
+}
+
+.pay-btn small {
+    font-size: 0.78rem;
+    opacity: 0.82;
+    font-weight: 800;
+}
+
+.local-test-note {
+    margin-top: 16px;
+    color: #64748b;
+    font-size: 0.92rem;
+    line-height: 1.65;
+    background: #f8fbff;
+    border: 1px dashed #bfdbfe;
+    border-radius: 18px;
+    padding: 14px;
+}
+
+.already-pro {
+    background: rgba(34, 197, 94, 0.12);
+    color: #15803d;
+    border: 1px solid rgba(34, 197, 94, 0.18);
+    border-radius: 18px;
+    padding: 14px 16px;
+    margin-bottom: 16px;
+    font-weight: 900;
+}
+
+.pay-side-card {
+    display: grid;
+    gap: 18px;
+}
+
+.secure-card,
+.pay-summary-card,
+.pay-warning-card {
+    border-radius: 28px;
+    padding: 24px;
+}
+
+.secure-icon {
+    width: 56px;
+    height: 56px;
+    border-radius: 20px;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(135deg, rgba(30, 102, 245, 0.12), rgba(231, 76, 60, 0.08));
+    font-size: 1.4rem;
+    margin-bottom: 14px;
+}
+
+.secure-card h2,
+.pay-summary-card h3,
+.pay-warning-card h3 {
+    margin: 0 0 10px;
+    color: #0f172a;
+}
+
+.secure-card p,
+.pay-warning-card p {
+    margin: 0;
+    color: #64748b;
+    line-height: 1.7;
+}
+
+.summary-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 13px 0;
+    border-bottom: 1px solid #edf2f8;
+}
+
+.summary-row span {
+    color: #64748b;
+    font-weight: 800;
+}
+
+.summary-row strong {
+    color: #0f172a;
+    text-align: right;
+}
+
+.summary-row.total {
+    border-bottom: 0;
+    padding-bottom: 0;
+}
+
+.summary-row.total strong {
+    color: #1E66F5;
+    font-size: 1.25rem;
+}
+
+@media (max-width: 980px) {
+    .pay-layout {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 620px) {
+    .pay-page {
+        padding: 28px 0 20px;
+    }
+
+    .pay-main-card {
+        padding: 24px;
+        border-radius: 28px;
+    }
+
+    .price-box {
+        flex-direction: column;
+        align-items: flex-start;
+        border-radius: 24px;
+    }
+
+    .pay-benefits-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .secure-card,
+    .pay-summary-card,
+    .pay-warning-card {
+        border-radius: 24px;
+        padding: 20px;
+    }
+}

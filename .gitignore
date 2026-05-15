@@ -1,0 +1,15 @@
+# Dependency directories
+/node_modules
+/vendor
+
+# Environment variables (keeps your passwords/API keys off GitHub)
+.env
+
+# IDE and OS files
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Laragon/Log files
+*.log
